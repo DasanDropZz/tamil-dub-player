@@ -18,8 +18,9 @@ import java.util.concurrent.TimeUnit
 /** Talks to the dubbing server: upload, check status, download the Tamil audio. */
 object DubbingApi {
 
-    // TODO: put your own server address here
-    const val BASE_URL = "http://YOUR_SERVER_IP:8000"
+    // Set from the Home screen (the Colab address changes each time)
+    @Volatile
+    var baseUrl: String = ""
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -38,7 +39,7 @@ object DubbingApi {
             .setType(MultipartBody.FORM)
             .addFormDataPart("file", "video.mp4", videoBody)
             .build()
-        val request = Request.Builder().url("$BASE_URL/upload").post(body).build()
+        val request = Request.Builder().url("$baseUrl/upload").post(body).build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("Upload failed (${response.code})")
             JSONObject(response.body!!.string()).getString("job_id")
@@ -47,7 +48,7 @@ object DubbingApi {
 
     /** Returns (state, percent). State is "processing", "done" or "error". */
     suspend fun status(jobId: String): Pair<String, Int> = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url("$BASE_URL/status/$jobId").build()
+        val request = Request.Builder().url("$baseUrl/status/$jobId").build()
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("Status check failed (${response.code})")
             val json = JSONObject(response.body!!.string())
@@ -56,7 +57,7 @@ object DubbingApi {
     }
 
     suspend fun download(context: Context, jobId: String): File = withContext(Dispatchers.IO) {
-        val request = Request.Builder().url("$BASE_URL/download/$jobId").build()
+        val request = Request.Builder().url("$baseUrl/download/$jobId").build()
         val file = File(context.cacheDir, "dub_$jobId.m4a")
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("Download failed (${response.code})")
