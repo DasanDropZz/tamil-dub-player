@@ -2,6 +2,7 @@ package com.example.tamildub.player
 
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
@@ -9,8 +10,9 @@ import org.videolan.libvlc.interfaces.IMedia
 import org.videolan.libvlc.util.VLCVideoLayout
 
 /** Thin wrapper around libvlc so the screens stay simple. */
-class VlcPlayerController(context: Context) {
+class VlcPlayerController(private val context: Context) {
 
+    private var videoFd: ParcelFileDescriptor? = null
     private val libVlc = LibVLC(context, arrayListOf("--no-drop-late-frames", "--no-skip-frames"))
     private val player = MediaPlayer(libVlc)
 
@@ -19,7 +21,15 @@ class VlcPlayerController(context: Context) {
     }
 
     fun play(video: Uri, dub: Uri?) {
-        val media = Media(libVlc, video)
+        // Videos picked from the phone come as content:// addresses.
+        // VLC cannot open those directly, so we give it a file descriptor.
+        val media = if (video.scheme == "content") {
+            val fd = context.contentResolver.openFileDescriptor(video, "r")!!
+            videoFd = fd
+            Media(libVlc, fd.fileDescriptor)
+        } else {
+            Media(libVlc, video)
+        }
         player.media = media
         media.release()
         player.play()
@@ -63,5 +73,6 @@ class VlcPlayerController(context: Context) {
         player.detachViews()
         player.release()
         libVlc.release()
+        videoFd?.close()
     }
 }
