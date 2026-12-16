@@ -55,9 +55,10 @@ fun PlayerScreen(
     Column(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { ctx ->
-                VLCVideoLayout(ctx).also {
-                    controller.attach(it)
-                    controller.play(videoUri, dubUri)
+                VLCVideoLayout(ctx).also { layout ->
+                    controller.attach(layout)
+                    // start after the view is on screen
+                    layout.post { controller.play(videoUri, dubUri) }
                 }
             },
             modifier = Modifier.weight(1f).fillMaxWidth()
