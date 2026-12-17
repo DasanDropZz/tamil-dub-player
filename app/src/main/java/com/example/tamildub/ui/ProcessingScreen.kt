@@ -21,9 +21,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.example.tamildub.network.DubbingApi
+import com.example.tamildub.dub.LocalDubber
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.delay
 
 @Composable
 fun ProcessingScreen(
@@ -32,28 +31,21 @@ fun ProcessingScreen(
     onCancel: () -> Unit
 ) {
     val context = LocalContext.current
-    var message by remember { mutableStateOf("Uploading video...") }
+    var message by remember { mutableStateOf("Starting...") }
     var progress by remember { mutableStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(videoUri) {
         try {
-            val jobId = DubbingApi.upload(context, videoUri)
-            message = "Creating Tamil dub..."
-            while (true) {
-                val (state, percent) = DubbingApi.status(jobId)
+            val file = LocalDubber(context).dub(videoUri) { text, percent ->
+                message = text
                 progress = percent
-                if (state == "done") break
-                if (state == "error") error("The server could not dub this video")
-                delay(2000)
             }
-            message = "Downloading Tamil audio..."
-            val file = DubbingApi.download(context, jobId)
             onDone(Uri.fromFile(file))
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            error = e.message ?: "Something went wrong"
+        } catch (e: Throwable) {
+            error = e.message ?: e.toString()
         }
     }
 
