@@ -75,7 +75,7 @@ class LocalDubber(private val context: Context) {
                 translator.downloadModelIfNeeded(DownloadConditions.Builder().build()).await()
                 segments.forEachIndexed { i, seg ->
                     onStatus("Translating to Tamil...", 52 + 13 * (i + 1) / segments.size)
-                    tamil.add(translator.translate(seg.text).await())
+                    tamil.add(Colloquial.convert(translator.translate(seg.text).await()))
                 }
             } finally {
                 translator.close()
@@ -90,25 +90,34 @@ class LocalDubber(private val context: Context) {
                 val problem = withContext(Dispatchers.Main) { engine.init() }
                 if (problem != null) error(problem)
 
+                // How loud each line was in the original: louder line -> livelier Tamil
+                val rmsList = segments.map { segmentRms(pcm, it) }
+                val meanRms = rmsList.average().coerceAtLeast(1.0)
+
                 segments.forEachIndexed { i, seg ->
                     onStatus("Making Tamil voice...", 65 + 30 * (i + 1) / segments.size)
                     val text = tamil[i].trim()
                     if (text.isNotEmpty()) {
-                        var wave = synthToPcm(engine, text, tmp, 1.0f)
+                        val ratio = (rmsList[i] / meanRms).toFloat().coerceIn(0.5f, 2f)
+                        val baseRate = (1f + 0.1f * (ratio - 1f)).coerceIn(0.9f, 1.15f)
+                        val pitch = (1f + 0.15f * (ratio - 1f)).coerceIn(0.9f, 1.2f)
+                        val gain = ratio.coerceIn(0.7f, 1.5f)
+
+                        var wave = synthToPcm(engine, text, tmp, baseRate, pitch)
                         val slot = seg.end - seg.start
                         if (wave != null && slot > 0.5) {
                             val dur = wave.size.toDouble() / sampleRate
                             if (dur > slot * 1.1) {
-                                // too long: say it again faster (max 1.8x)
-                                val rate = min(dur / slot, 1.8).toFloat()
-                                wave = synthToPcm(engine, text, tmp, rate) ?: wave
+                                // too long: say it again faster
+                                val rate = min(baseRate * (dur / slot).toFloat(), 2.0f)
+                                wave = synthToPcm(engine, text, tmp, rate, pitch) ?: wave
                             }
                         }
                         if (wave != null) {
                             val start = (seg.start * sampleRate).toInt()
                             for (j in wave.indices) {
                                 val idx = start + j
-                                if (idx < canvas.size) canvas[idx] += wave[j] / 32768f
+                                if (idx < canvas.size) canvas[idx] += wave[j] / 32768f * gain
                             }
                         }
                     }
@@ -329,6 +338,18 @@ class LocalDubber(private val context: Context) {
         into.add(Segment(start, end, text))
     }
 
+    private fun segmentRms(pcm: ShortArray, seg: Segment): Double {
+        val from = (seg.start * sampleRate).toInt().coerceIn(0, pcm.size)
+        val to = (seg.end * sampleRate).toInt().coerceIn(from, pcm.size)
+        if (to <= from) return 1.0
+        var sum = 0.0
+        for (i in from until to) {
+            val v = pcm[i].toDouble()
+            sum += v * v
+        }
+        return Math.sqrt(sum / (to - from))
+    }
+
     // ---------------------------------------------------------------- Tamil voice
 
     private class TtsEngine(private val context: Context) {
@@ -349,6 +370,11 @@ class LocalDubber(private val context: Context) {
                                 "\"Text-to-speech output\", choose Google, and install the Tamil voice data."
                         )
                     } else {
+                        // use the best quality Tamil voice the phone has
+                        engine.voices
+                            ?.filter { it.locale.language == "ta" }
+                            ?.maxByOrNull { it.quality }
+                            ?.let { engine.voice = it }
                         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                             override fun onStart(utteranceId: String?) {}
                             override fun onDone(utteranceId: String?) {
@@ -365,7 +391,7 @@ class LocalDubber(private val context: Context) {
             }
         }
 
-        suspend fun synth(text: String, file: File, rate: Float): Boolean =
+        suspend fun synth(text: String, file: File, rate: Float, pitch: Float): Boolean =
             suspendCancellableCoroutine { cont ->
                 val engine = tts
                 if (engine == null) {
@@ -375,6 +401,7 @@ class LocalDubber(private val context: Context) {
                 val id = UUID.randomUUID().toString()
                 waiting[id] = { ok -> if (cont.isActive) cont.resume(ok) }
                 engine.setSpeechRate(rate)
+                engine.setPitch(pitch)
                 val res = engine.synthesizeToFile(text, Bundle(), file, id)
                 if (res != TextToSpeech.SUCCESS) {
                     waiting.remove(id)
@@ -389,9 +416,11 @@ class LocalDubber(private val context: Context) {
     }
 
     /** Makes Tamil speech for one line and returns it as 16 kHz mono samples. */
-    private suspend fun synthToPcm(engine: TtsEngine, text: String, file: File, rate: Float): ShortArray? {
+    private suspend fun synthToPcm(
+        engine: TtsEngine, text: String, file: File, rate: Float, pitch: Float
+    ): ShortArray? {
         file.delete()
-        if (!engine.synth(text, file, rate)) return null
+        if (!engine.synth(text, file, rate, pitch)) return null
         val (samples, rate0) = readWav(file) ?: return null
         return resampleLinear(samples, rate0, sampleRate)
     }
