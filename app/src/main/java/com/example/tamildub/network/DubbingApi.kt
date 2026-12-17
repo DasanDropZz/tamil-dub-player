@@ -52,7 +52,12 @@ object DubbingApi {
         client.newCall(request).execute().use { response ->
             if (!response.isSuccessful) error("Status check failed (${response.code})")
             val json = JSONObject(response.body!!.string())
-            json.getString("status") to json.optInt("progress", 0)
+            val state = json.getString("status")
+            if (state == "error") {
+                // show the real reason the server gave
+                error("Server error: " + json.optString("error", "unknown"))
+            }
+            state to json.optInt("progress", 0)
         }
     }
 
